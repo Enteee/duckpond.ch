@@ -28,7 +28,6 @@ direct      IN  CNAME   duckpond.ch.
 www         IN  CNAME   duckpond.ch.
 blog        IN  CNAME   duckpond.ch.
 repo        IN  CNAME   duckpond.ch.
-syncthing   IN  CNAME   duckpond.ch.
 
 ;google verification
 @       IN  TXT     "google-site-verification=7liSNg_sJPk5Z0v16jxtGQzX6abnOLwZs94kECD08LQ"

@@ -1,6 +1,11 @@
 services:
 #    debian-dockerize:
 
+    # Sleeps like everything else in dev: a dev box does not join the tailnet,
+    # and the ports prod publishes there are published on localhost here.
+    tailscale:
+        command: "/bin/bash -c 'env; sleep 1h'"
+
 #    dns:
 #        command: "/bin/bash -c 'env; sleep 1h'"
 
@@ -14,6 +19,10 @@ services:
 
     nginx-http:
         command: "/bin/bash -c 'env; sleep 1h'"
+        ports:
+            # What docker-compose-prod.yml publishes on the tailnet, published
+            # here on localhost instead: a dev box is not a tailnet node.
+            - 127.0.0.1:8080:8080
 
     nginx-https:
         command: "/bin/bash -c 'env; sleep 1h'"
@@ -24,13 +33,11 @@ services:
     isso:
         command: "/bin/bash -c 'env; sleep 1h'"
 
-    challenges:
-        command: "/bin/bash -c 'env; sleep 1h'"
-
     syncthing:
         command: "/bin/bash -c 'env; sleep 1h'"
         ports:
             - 127.0.0.1:8384:8384
+            - 127.0.0.1:22000:22000
 
     volume-sync:
         command: "/bin/bash -c 'env; sleep 1h'"

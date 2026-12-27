@@ -4,3 +4,15 @@ services:
             mailcow-network:
                 aliases:
                     - mailcow-isso
+
+    # The mailcow ui and SOGo are tailnet-only: HTTPS_BIND in .env is the
+    # tailnet address, and docker cannot bind an address that does not exist
+    # yet. HTTP_BIND stays on localhost, as it always was.
+    #
+    # The mail ports are untouched and public -- postfix-mailcow and
+    # dovecot-mailcow are the internet-facing half of this host, together with
+    # nginx-http and nginx-https.
+    nginx-mailcow:
+        depends_on:
+            tailscale:
+                condition: service_healthy

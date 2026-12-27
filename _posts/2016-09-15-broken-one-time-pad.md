@@ -8,6 +8,13 @@ redirect_from:
   - /security/math/2016/09/15/broken-one-time-pad.html
 ---
 
+> **Update**: the service is gone. `duckpond.ch:8888` stopped answering in
+> December 2026, when everything on this host that was neither the blog nor the
+> mail server was taken off the internet. It was solved long before that -- see
+> [Broken One-time pad [Solved]]({% post_url 2016-10-23-broken-one-time-pad-solved %})
+> -- and the code below is all of what ran there, so the challenge is still
+> reproducible on your own machine.
+
 There are many mistakes to be made when implementing crypto. So let's make some, abuse them and learn.
 
 ## Key as a service 

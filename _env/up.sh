@@ -96,6 +96,43 @@ function decrypt(){
 }
 export -f decrypt
 
+#
+# check_private_bindings NAME...: refuse to start if one of the bind addresses
+# that keeps a service off the internet is missing or a wildcard.
+#
+# An unset value does not fail closed. docker renders `${TAILSCALE_BIND}:8080`
+# with nothing in front of the colon as "every address", so a .env that predates
+# these settings -- a stale .env.gpg on a freshly installed server, say --
+# publishes the draft site, syncthing and the mailcow ui to the internet rather
+# than making them unreachable. docker-compose-prod.yml defaults to 127.0.0.1
+# for its own publishes, but mailcow's compose file is a submodule and defaults
+# ${HTTPS_BIND} to empty, so the check has to live out here.
+function check_private_bindings(){
+  local env_file="${DIR}/.env"
+  local name value
+
+  if [ ! -f "${env_file}" ]; then
+    echo "No ${env_file}: decrypt it first (./up.sh --decrypt PASSWORD noop)" >&2
+    exit 1
+  fi
+
+  for name in "${@}"; do
+    value="$(sed -n -E "s/^${name}=\"?([^\"#[:space:]]*)\"?.*/\1/p" "${env_file}" | tail -1)"
+    case "${value}" in
+      ''|'0.0.0.0'|'*'|'::'|'[::]')
+        cat >&2 <<EOF
+${name} is "${value}" in ${env_file}.
+
+That publishes the private services -- the draft site, syncthing and the mailcow
+ui -- on every address, which is the one thing this setup exists to avoid. Set
+it to this host's tailnet address; _env/README.md has the steps.
+EOF
+        exit 1
+      ;;
+    esac
+  done
+}
+
 env_noop(){
   :;
 }
@@ -108,6 +145,7 @@ env_development(){
 }
 
 env_blogproduction(){
+  check_private_bindings TAILSCALE_BIND
   exec "${DOCKER_COMPOSE}" \
     -f docker-compose.yml \
     -f docker-compose-prod.yml \
@@ -115,12 +153,14 @@ env_blogproduction(){
 }
 
 env_mailproduction(){
+  check_private_bindings HTTPS_BIND
   exec "${DOCKER_COMPOSE}" \
     -f mailcow/docker-compose.yml \
     "${@}"
 }
 
 env_production(){
+  check_private_bindings TAILSCALE_BIND HTTPS_BIND
   exec "${DOCKER_COMPOSE}" \
     -f mailcow/docker-compose.yml \
     -f docker-compose.yml \

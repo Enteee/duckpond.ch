@@ -2,6 +2,11 @@ services:
 #    dns:
 #        restart: always
 
+    # First, because everything below that binds ${TAILSCALE_BIND} needs the
+    # address to exist before docker can bind it.
+    tailscale:
+        restart: always
+
     jekyll:
         restart: always
 
@@ -10,6 +15,14 @@ services:
 
     nginx-http:
         restart: always
+        depends_on:
+            tailscale:
+                condition: service_healthy
+        ports:
+            # The draft site, tailnet-only. :80 and :443 are the published blog
+            # and the internet's; this is the one with the drafts in it, and the
+            # htpasswd in dev.conf was only ever there to keep crawlers out.
+            - ${TAILSCALE_BIND:-127.0.0.1}:8080:8080
 
     nginx-https:
         restart: always
@@ -17,11 +30,19 @@ services:
     isso:
         restart: always
 
-    challenges:
-        restart: always
-
     syncthing:
         restart: always
+        depends_on:
+            tailscale:
+                condition: service_healthy
+        ports:
+            # Both tailnet-only: the peers are on the tailnet, so the sync
+            # protocol does not need to be reachable from anywhere else, and the
+            # web ui is reached directly rather than through nginx-https now --
+            # wireguard already encrypts it, and a vhost on the public :443
+            # listener would have been reachable from the internet by SNI.
+            - ${TAILSCALE_BIND:-127.0.0.1}:22000:22000
+            - ${TAILSCALE_BIND:-127.0.0.1}:8384:8384
 
     volume-sync:
         restart: always

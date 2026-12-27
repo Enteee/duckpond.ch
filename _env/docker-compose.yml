@@ -1,5 +1,36 @@
 services:
 
+    # The tailnet. Everything that is not the blog or the mail server is
+    # published on the tailnet address instead of on the internet, which means
+    # that address has to exist in the host's network namespace before docker
+    # can bind a port to it -- hence network_mode: host, and hence the
+    # healthcheck the private services wait for.
+    tailscale:
+        build:
+            context: ${CONTAINER_DIR}/tailscale
+            args:
+                - tailscale_version=${TAILSCALE_VERSION}
+        command: ./start.sh
+        environment:
+            - DOCKERIZE_TIMEOUT=${DOCKERIZE_TIMEOUT}
+            - TS_AUTHKEY=${TS_AUTHKEY}
+            - TS_HOSTNAME=${TS_HOSTNAME}
+        network_mode: host
+        cap_add:
+            - NET_ADMIN
+        devices:
+            - /dev/net/tun:/dev/net/tun
+        volumes:
+            - tailscale-state:/rw/tailscale:rw
+        healthcheck:
+            # Healthy once the node has an address, which is the thing the
+            # other services' `ports:` need in order to bind at all.
+            test: ["CMD", "tailscale", "--socket=/rw/tailscale/tailscaled.sock", "ip", "-4"]
+            interval: 5s
+            timeout: 5s
+            retries: 24
+            start_period: 5s
+
 #    dns:
 #        build:
 #            context: ${CONTAINER_DIR}/dns
@@ -15,7 +46,11 @@ services:
             dockerfile: _env/jekyll/Dockerfile
             args:
                 - jekyll_version=${JEKYLL_VERSION}
-        command: jekyll build --watch
+        # bundle exec, not bare jekyll: the 4.4.1 base image ships a newer
+        # public_suffix as a default gem than Gemfile.lock pins, and rubygems
+        # activates it before bundler gets a say. Without this the container
+        # dies on startup with Gem::LoadError.
+        command: bundle exec jekyll build --watch
         volumes:
             - ../:/srv/jekyll:ro
             - www:/srv/jekyll/_site:rw
@@ -26,7 +61,8 @@ services:
             dockerfile: _env/jekyll/Dockerfile
             args:
                 - jekyll_version=${JEKYLL_VERSION}
-        command: jekyll build --drafts --watch
+        # see jekyll above
+        command: bundle exec jekyll build --drafts --watch
         volumes:
             - ../:/srv/jekyll:ro
             - www-dev:/srv/jekyll/_site:rw
@@ -41,8 +77,10 @@ services:
             -stderr /var/log/nginx/error.log
             ./start.sh
         ports:
+            # ACME http-01 and the redirect to https: this one is the internet's.
             - 80:80
-            - 8080:8080
+            # 8080, the draft site, is published by the overlays: on the tailnet
+            # in docker-compose-prod.yml, on localhost in docker-compose-dev.yml.
         volumes:
             - acme-challenge:/usr/share/nginx/letsencrypt/.well-known/acme-challenge:ro
             - www-dev:/usr/share/nginx/html:ro
@@ -123,14 +161,10 @@ services:
                 aliases:
                     - blog-isso
 
-    challenges:
-        build:
-            context: ${CONTAINER_DIR}/challenges
-            args:
-                - python_version=${PYTHON_VERSION}
-        ports:
-            - 8888:8888
-            - 8889:8889
+    # challenges: gone. The two "Broken One-time pad" services ran on 8888 and
+    # 8889 for years, unauthenticated and in the clear, which is the one thing
+    # nothing on this host does any more. _env/challenges/ went with them; the
+    # code is still in the posts, and in git history.
 
     syncthing:
         build:
@@ -138,9 +172,10 @@ services:
             args:
                 - syncthing_version=${SYNCTHING_VERSION}
         command: ./start.sh
-        ports:
-            - 22000:22000
-            - 21027:21027/udp
+        # No ports here: the sync protocol and the web ui are both tailnet-only
+        # and are published by the overlays. 21027/udp -- local discovery by
+        # broadcast -- is not published at all any more; it cannot cross a
+        # tailnet, and peers there are found by address.
         volumes:
             - syncthing-config:/rw/syncthing:rw
             #
@@ -204,6 +239,10 @@ volumes:
     www-dev:
     acme-challenge:
     syncthing-config:
+
+    # Not backed up, but losing it means re-authenticating the node to the
+    # tailnet and getting a new address.
+    tailscale-state:
 
     #
     # Backup

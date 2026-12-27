@@ -8,6 +8,11 @@ redirect_from:
   - /security/math/2017/05/18/broken-one-time-pad-2.html
 ---
 
+> **Update**: the service is gone. `nc duckpond.ch 8889` stopped answering in
+> December 2026, when everything on this host that was neither the blog nor the
+> mail server was taken off the internet. The code below is all of what ran
+> there, so the challenge is still reproducible on your own machine.
+
 The key to [my new bitcoin wallet](https://blockchain.info/address/15DLuxjMPhYwyHUSXR7APSAiaHBbCKfpsr) can be downloaded by a simple `nc duckpond.ch 8889`.
 
 ## Key as a service 2
@@ -55,4 +60,4 @@ if __name__ == "__main__":
 Can you break it?[^1]
 
 
-[^1]:[All the challenges can be found on github](https://github.com/Enteee/duckpond.ch/tree/master/_env/challenges).
+[^1]:Both challenges used to be deployed from `_env/challenges` in [this blog's repository](https://github.com/Enteee/duckpond.ch); they were removed when the services were, so that directory only exists in the history now. The source is reproduced in full in the posts.

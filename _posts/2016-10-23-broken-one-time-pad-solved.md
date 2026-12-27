@@ -8,6 +8,13 @@ redirect_from:
   - /security/math/2016/10/23/broken-one-time-pad-solved.html
 ---
 
+> **Update**: `duckpond.ch:8888`, which the walkthrough below connects to,
+> stopped answering in December 2026, when everything on this host that was
+> neither the blog nor the mail server was taken off the internet. Run the
+> service from
+> [Broken One-time pad]({% post_url 2016-09-15-broken-one-time-pad %})
+> locally to follow along.
+
 The [broken one-time pad] was solved. On reddit a user called svvw [^0] [claimed to be the one](https://www.reddit.com/r/cryptography/comments/52vktn/broken_onetime_pad_lets_implement_crypto_and/d7p6e1w) who did it. 
 
 > At least I was able to recover a QR code, and transfer some bitcoins to myself... I think, I'm very much a noob wrt. to this cryptocurrency stuff.
