@@ -1,6 +1,4 @@
 services:
-#    dns:
-#        restart: always
 
     # First, because everything below that binds ${TAILSCALE_BIND} needs the
     # address to exist before docker can bind it.

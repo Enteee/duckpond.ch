@@ -133,28 +133,23 @@ reboot
 
 # What is exposed
 
-Two things face the internet: the blog and the mail server. Everything else is
-published on the tailnet address and nowhere else, which is why
-`TAILSCALE_BIND` in `.env` has to be right -- it defaults to `127.0.0.1` so
-that a wrong or unset value leaves a service unreachable rather than public.
+Three ports face the internet, and nothing else:
 
-An *unset* value does not fail closed by itself: docker reads
-`:8080:8080` with nothing before the colon as every address,
-so a `.env` predating these settings -- a stale `.env.gpg`, say -- would publish
-the private services rather than hide them. Two things stop that.
-`docker-compose-prod.yml` writes `${TAILSCALE_BIND:-127.0.0.1}`, and `up.sh`
-refuses to start a production environment when `TAILSCALE_BIND` or `HTTPS_BIND`
-is empty or a wildcard. The second one exists because mailcow is a submodule:
-its compose file defaults `${HTTPS_BIND}` to empty and cannot be given a
-default here.
+| port | service | why it is public |
+| --- | --- | --- |
+| 80/tcp | `nginx-http` | ACME http-01, and the redirect to https |
+| 443/tcp | `nginx-https` | the blog, and `/isso` |
+| 25/tcp | `postfix-mailcow` | where other mail servers deliver; the MX names it |
+
+Sending mail needs no listener at all -- postfix dials out -- so everything a
+mail *client* talks to is on the tailnet with the rest. No endpoint that
+accepts a password is reachable from the internet.
 
 | port | service | reachable from |
 | --- | --- | --- |
-| 80/tcp | `nginx-http` | internet -- ACME http-01 and the redirect to https |
-| 443/tcp | `nginx-https` | internet -- duckpond.ch and `/isso` |
-| 25, 465, 587 | `postfix-mailcow` | internet -- smtp, smtps, submission |
-| 143, 993, 110, 995, 4190 | `dovecot-mailcow` | internet -- imap(s), pop3(s), sieve |
 | 41641/udp | `tailscale` | internet -- wireguard, on the host's namespace |
+| 465, 587 | `postfix-mailcow` | tailnet -- smtps and submission |
+| 143, 993, 110, 995, 4190 | `dovecot-mailcow` | tailnet -- imap(s), pop3(s), sieve |
 | 4433/tcp | `nginx-mailcow` | tailnet -- the mailcow ui and SOGo |
 | 8080/tcp | `nginx-http` | tailnet -- the draft site |
 | 8384/tcp | `syncthing` | tailnet -- the web ui |
@@ -165,32 +160,70 @@ default here.
 Nothing else is published: `jekyll`, `jekyll-dev`, `isso`, `letsencrypt` and
 `volume-sync` are reached over the `backbone` network or not at all.
 
-The public ports live in `docker-compose.yml` and the tailnet ones in
-`docker-compose-prod.yml`, so the split is visible in the files rather than
+The blog's public ports live in `docker-compose.yml` and its tailnet ones in
+`docker-compose-prod.yml`, so that split is visible in the files rather than
 only in the addresses. `docker-compose-dev.yml` publishes the same private
-ports on `127.0.0.1`, because a dev box is not a tailnet node.
+ports on `127.0.0.1`, because a dev box is not a tailnet node. Mailcow's are
+all in `.env`, since its compose file is a submodule.
 
-Some consequences worth knowing:
+## Getting the addresses wrong
 
-* **The mailcow ui is not on the internet.** IMAP and SMTP still are, so mail
-  clients work from anywhere; only the web ui and SOGo need the tailnet. It
-  stays on 4433 rather than 443 because `nginx-https` publishes 443 on every
-  address, that one included.
+An unset value does not fail closed by itself. Docker reads a published port
+with nothing before the colon as *every* address, so a `.env` predating these
+settings -- a stale `.env.gpg`, say -- would put the private services back on
+the internet while looking no different. Three things stop that:
+
+* `docker-compose-prod.yml` writes the bind address with a `127.0.0.1` default.
+* `up.sh` refuses to start a production environment when `TAILSCALE_BIND` or
+  `HTTPS_BIND` is empty or a wildcard. Mailcow is a submodule whose compose
+  file defaults its own bind to empty, so that check cannot live in a compose
+  file.
+* `up.sh` also refuses when one of the mail ports has lost its address. Those
+  are written `ADDRESS:PORT` rather than as an address alone, so the mistake to
+  catch is a bare port -- `993` instead of `100.64.0.1:993`.
+
+`TAILSCALE_BIND` and `HTTPS_BIND` have to carry the same address, because a
+`.env` file is not interpolated and one cannot reference the other.
+
+## Mail clients
+
+Clients connect to the node's **MagicDNS name**, not to `mail.duckpond.ch`:
+
+| | |
+| --- | --- |
+| imap | `<node>.<tailnet>.ts.net:993`, TLS |
+| submission | `<node>.<tailnet>.ts.net:587`, STARTTLS |
+
+`mail.duckpond.ch` is deliberately untouched and still points at the public
+address: it is the MX, and aiming it at a 100.64/10 address would stop inbound
+mail dead. It also cannot be made to resolve to the tailnet address for tailnet
+devices only -- Tailscale does not support arbitrary MagicDNS records.
+
+That name needs its own certificate, which dehydrated cannot issue: http-01
+validation wants a name the internet can reach, and a `.ts.net` name never is.
+`tailscale cert` issues it over dns-01. See the Tailnet section below.
+
+## Some consequences worth knowing
+
+* **The mailcow ui stays on 4433**, not 443, because `nginx-https` publishes
+  443 on every address -- the tailnet one included.
 * **Syncthing has no vhost any more.** `syncthing.duckpond.ch` is gone from
-  `nginx-https/sites-enabled/`, from `dehydrated/etc/domains.txt` and from
-  `dns/zones/duckpond.ch.zone`; the ui is reached directly on 8384 over the
-  tailnet, which wireguard already encrypts. A vhost on the public 443
-  listener would have stayed reachable from the internet by SNI. Remove the
-  DNS record wherever duckpond.ch's zone is actually served from -- the `dns`
-  container has been commented out for a long time.
+  `nginx-https/sites-enabled/` and from `dehydrated/etc/domains.txt`; the ui is
+  reached directly on 8384 over the tailnet, which wireguard already encrypts.
+  A vhost on the public 443 listener would have stayed reachable from the
+  internet by SNI. The DNS record itself still exists, wherever duckpond.ch is
+  served from these days.
 * **21027/udp is not published at all.** Syncthing's local discovery is a
   broadcast; it cannot cross a tailnet, and peers there are found by address.
-* **`mprod` cannot bring up mailcow on its own** once `HTTPS_BIND` is a tailnet
-  address, because `up.sh mprod` loads only `mailcow/docker-compose.yml` and
-  therefore has no `tailscale` service to wait for. Use `prod`, or bring the
-  tailnet up first.
+* **`mprod` cannot bring up mailcow on its own** once the binds are tailnet
+  addresses, because `up.sh mprod` loads only `mailcow/docker-compose.yml` and
+  so has no `tailscale` service to wait for. Use `prod`, or bring the tailnet
+  up first.
 * **The challenges are gone.** `_env/challenges/` and its two services on 8888
   and 8889 were removed; the posts say so, and the code is still in them.
+* **The `dns` service is gone too.** It had been commented out for years and
+  its zone files still named an address this host stopped using, which is worse
+  than having none: they read like the truth. DNS is hosted elsewhere.
 
 # Tailnet
 
@@ -209,12 +242,23 @@ Some consequences worth knowing:
   4. Without a key, `docker logs duckpondch-tailscale-1` prints a login URL
   5. Read the address back:
      `docker exec duckpondch-tailscale-1 tailscale --socket=/rw/tailscale/tailscaled.sock ip -4`
-  6. Put that address in `.env` as **both** `TAILSCALE_BIND` and `HTTPS_BIND`
-     (a `.env` file is not interpolated, so one cannot reference the other)
-  7. Re-encrypt so the server's address survives the next decrypt:
+  6. Put that address in `.env` as `TAILSCALE_BIND`, as `HTTPS_BIND`, and as
+     the address on `SMTPS_PORT`, `SUBMISSION_PORT`, `IMAP_PORT`,
+     `IMAPS_PORT`, `POP_PORT`, `POPS_PORT` and `SIEVE_PORT` -- the mail ones
+     are written `ADDRESS:PORT`. A `.env` file is not interpolated, so none of
+     them can reference another. `SMTP_PORT` stays a bare `25`.
+  7. Install postfix's extra configuration, which is **copied and not mounted**
+     -- see below for why this one is different:
+     `install -o root -g root -m 0644 mailcow-extra/postfix-extra.cf mailcow/data/conf/postfix/extra.cf`
+  8. Re-encrypt so the server's address survives the next decrypt:
      `./up.sh --encrypt PASSWORD noop` (with `TS_AUTHKEY` empty again, if it
      was ever set)
-  8. Bring the rest up: `./up.sh --decrypt PASSWORD prod`
+  9. Bring the rest up: `./up.sh --decrypt PASSWORD prod`
+  10. Dovecot reads its certificate when it parses its configuration, and on a
+     first run it very likely starts before the tailscale container has written
+     one. Check that `mailcow/data/assets/ssl/tailnet-fullchain.pem` exists and
+     then restart it once:
+     `./up.sh prod up -d --force-recreate dovecot-mailcow`
 
 * (user:root) Let the private services bind the tailnet address before it
   exists:
@@ -235,6 +279,47 @@ sysctl --system
 The node's identity lives in the `tailscale-state` volume. It is not backed up:
 losing it means re-authenticating and getting a new address, which then has to
 be written into `.env` again.
+
+## The mail certificate
+
+`tailscale/start.sh` keeps a certificate for the node's MagicDNS name in
+`mailcow/data/assets/ssl`, the directory mailcow already mounts into postfix
+and dovecot as `/etc/ssl/mail`. It writes four files: the certificate and key,
+a key+chain bundle for postfix, an sni map naming it, and the `local_name`
+block dovecot includes. `tailscale cert` is also the renewal -- it reuses what
+it has until expiry is near -- so a twelve-hourly call is the whole mechanism,
+and the name is asked of the daemon rather than configured.
+
+Postfix and dovecot then choose a certificate per connection by SNI, so `:25`
+keeps presenting the public one to other mail servers. Check it with:
+
+```sh
+docker exec duckpondch-letsencrypt-1 sh -c \
+  'openssl s_client -connect 100.x.y.z:993 -servername <node>.<tailnet>.ts.net \
+   </dev/null 2>/dev/null | openssl x509 -noout -subject'
+```
+
+Two things about this are easy to get wrong:
+
+* **`tls_server_sni_maps` is a list, not an assignment.** Mailcow sets that
+  parameter itself, to an `sni.map` its postfix entrypoint maintains for mail
+  domains carrying their own certificate. It is empty while there is one
+  domain, which is exactly why overwriting it looks harmless.
+* **Postfix's `extra.cf` is copied into mailcow's tree, not mounted over it.**
+  `postfix.sh` *writes* to that file: it strips any `myhostname` line, prepends
+  `myhostname = ${MAILCOW_HOSTNAME}` and only then appends the result to
+  `main.cf`. A read-only mount makes those steps fail -- silently, since the
+  script carries on -- and postfix falls back to the container id, so outbound
+  mail HELOs as something like `0353509ef963.localdomain`. Strict receivers
+  reject that, and it fails the helo identity in spf. Dovecot's `extra.conf`
+  *is* mounted, because its entrypoint only greps that file.
+
+Only dovecot needs reloading when the certificate changes; postfix consults
+its texthash sni map per handshake. The reload is done by the `letsencrypt`
+container rather than the tailscale one -- `reload_tailnet_cert` in
+`dehydrated/etc/hook.sh`, called from `exit_hook` every pass through its loop.
+That container already holds the docker socket for exactly this job, so the
+tailscale container needs none, and therefore no root on the host.
 
 `tailscaled` runs with the host's network namespace, because the whole point is
 for `tailscale0` to exist on the host -- `ports:` can only bind an address that
