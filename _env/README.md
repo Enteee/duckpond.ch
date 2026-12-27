@@ -330,3 +330,100 @@ its healthcheck, which passes once the node has an address.
 Once the tailnet is up, the public surface can be narrowed further on the host
 itself -- `firewall-cmd` does not see docker's published ports, since docker
 installs its own chains ahead of the firewalld zones.
+
+# Upgrading mailcow
+
+mailcow is a submodule, and this repository drives it in a way its own tooling
+does not expect: `docker-compose.sh` merges mailcow's compose file with ours and
+feeds the result `_env/.env`. **Do not run mailcow's `update.sh`.** It assumes
+the standalone layout -- its own compose invocation, its own env file, and
+`mailcow.conf`, none of which are used here -- and it would reconfigure the
+installation around that assumption. Moving the submodule pointer and letting
+`up.sh` rebuild is the equivalent operation.
+
+* (user:root) Once per host, so that git can replace files the containers own:
+```sh
+setfacl -R -m u:ente:rwX -m d:u:ente:rwX _env/mailcow/data
+```
+  mailcow's containers write into bind-mounted directories as their own uids
+  (101, 82, 100, root) and create them mode 755. Removing a file needs write
+  permission on its *directory*, not on the file, so `ente` can read all of it
+  and replace none of it, and `git submodule update` fails with
+  `unable to unlink old '...': Permission denied`. That failure is worse than
+  it looks: the submodule still ends up at the new commit, but the files it
+  could not replace keep the old content, which is a mailcow running new images
+  against old configuration. The `d:` entries are defaults, so files the
+  containers create later inherit the access. Ownership is untouched, so the
+  containers keep writing as themselves. `setfacl -b` reverses it.
+
+  Do not reach for `git update-index --skip-worktree` instead. It silences the
+  error by making git skip those files, which is exactly the half-upgrade
+  described above, only silently.
+
+* (user:ente) The upgrade itself:
+  1. Check what the new release does to the parts this repository leans on --
+     they are not API, and an upgrade may move them:
+```sh
+cd _env/mailcow && git fetch --tags
+git diff --stat <old>..<new> -- \
+  data/Dockerfiles/postfix/postfix.sh \
+  data/conf/dovecot/dovecot.conf \
+  docker-compose.yml
+```
+     What has to still be true afterwards: `postfix.sh` writes `extra.cf` to
+     inject `myhostname`; `dovecot.conf` has `!include_try
+     /etc/dovecot/extra.conf`; `sni.map` is still generated, so listing it
+     beside our texthash map still makes sense; and the ten port and bind
+     variables are still referenced.
+  2. Look for variables the new compose expects and `.env` does not define. Most
+     carry a `:-default}`, but one that does not would be substituted empty:
+```sh
+git show <new>:docker-compose.yml | grep -oE '\$\{[A-Z_]+[:}]' | tr -d '${:}' | sort -u
+```
+  3. Take a backup, and make sure it is a real one rather than a container that
+     merely looks healthy:
+     `docker exec duckpondch-volume-sync-1 ./backup.sh`
+  4. Move the pointer and commit it:
+     `git -C _env/mailcow checkout <new>` then `git add _env/mailcow`
+  5. On the server: pull, `git submodule update --init --recursive`, and check
+     `git -C _env/mailcow status --short` is **empty** before going on. Anything
+     listed there is a file the checkout could not replace.
+  6. `./up.sh -v prod up -d --build --force-recreate`
+
+## What to check afterwards
+
+The database needs no attention of its own. The engine is pinned by mailcow and
+has stayed on `mariadb:10.11`; what changes is mailcow's own schema, which
+`data/web/inc/init_db.inc.php` reconciles from the php-fpm, dovecot and watchdog
+entrypoints on every start, idempotently, not as a migration anyone triggers.
+Newer releases take the expected schema from a literal `DB_VERSION` in mailcow's
+compose, so check it survived the merge. The thing to understand is that it is
+forward-only in practice: running old images against a newer schema is not a
+path mailcow supports, which is what step 3 is for.
+
+```sh
+# schema
+docker exec duckpondch-php-fpm-mailcow-1 sh -c 'echo $DB_VERSION'
+docker logs duckpondch-php-fpm-mailcow-1 2>&1 | grep -iE 'sql.*error|fatal'
+
+# the integration points, in the order they have actually broken before
+docker exec duckpondch-postfix-mailcow-1 postconf myhostname tls_server_sni_maps
+docker exec duckpondch-dovecot-mailcow-1 head -1 /etc/dovecot/extra.conf
+
+# the certificate each endpoint serves
+for p in 993 587; do
+  opt=; [ $p = 587 ] && opt='-starttls smtp'
+  docker exec duckpondch-letsencrypt-1 sh -c \
+    "openssl s_client -connect ${TAILSCALE_BIND}:$p $opt \
+     -servername <node>.<tailnet>.ts.net </dev/null 2>/dev/null \
+     | openssl x509 -noout -subject"
+done
+
+# and that nothing came back on a public port
+docker ps --format '{{.Ports}}' | grep -oE '0\.0\.0\.0:[0-9-]+' | sort -u -V
+```
+
+`myhostname` is first for a reason. When it is wrong it reads as
+`<container id>.localdomain`, every port binding and certificate still checks
+out, and the only symptom is that strict receivers reject the mail and spf
+fails on the helo identity.
