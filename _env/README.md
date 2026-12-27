@@ -51,6 +51,30 @@ systemctl enable docker
 systemctl enable dnf-automatic.timer
 systemctl enable firewalld
 ```
+
+* (user:root) Make those last two do something. Enabling them is not the same
+  as configuring them, and both fail in the direction of looking fine:
+```sh
+# dnf-automatic downloads updates and, by default, installs none of them. The
+# timer is enabled either way, so `systemctl is-enabled` says what you want to
+# hear while the host quietly falls behind -- which is how the running kernel
+# came to be an el9_8 build on a 9.9 system.
+sed -i 's/^apply_updates = no/apply_updates = yes/' /etc/dnf/automatic.conf
+
+# fail2ban with no jail is active, enabled, and protecting nothing. It ships
+# with none. Mail is covered by netfilter-mailcow, and ssh is key-only, so this
+# jail is about log noise and about `fail2ban-client status` telling the truth.
+cat > /etc/fail2ban/jail.d/sshd.local <<'EOF'
+[sshd]
+enabled = true
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+EOF
+systemctl restart fail2ban
+fail2ban-client status   # expect one jail, not zero
+```
 * (user:root) Reboot:
 ```
 reboot
@@ -113,7 +137,13 @@ reboot
 * (user:ente) Container Setup:
   1.  Connect to server: `ssh -L 8888:localhost:8384  ente@duckpond.ch`
   2.  Change working directory: `cd ~/duckpond.ch/_env`
-  3.  Decrypt `.env`: `./up.sh --decrypt PASSWORD noop`
+  3.  Decrypt `.env`: `./up.sh --decrypt PASSWORD noop`, then
+      `chmod 0600 .env .env.gpg`. It holds the database passwords, the borg
+      passphrase and the api keys, and gpg writes it with whatever the umask
+      allows -- 0644 on a file like that is worth a second of attention after
+      every decrypt. The jekyll containers are kept away from it separately,
+      by a tmpfs over _env in docker-compose.yml: they mount the repository
+      for the site source and would otherwise get this too.
   4.  In .env change `VOLUME_SYNC_MOUNT` to `rw`
   5.  Start syncthing: `./up.sh dev up syncthing`
   6.  Start service: `docker exec -ti duckpondch-syncthing-1 ./start.sh`
