@@ -8,11 +8,31 @@ services:
     # The mailcow ui and SOGo are tailnet-only: HTTPS_BIND in .env is the
     # tailnet address, and docker cannot bind an address that does not exist
     # yet. HTTP_BIND stays on localhost, as it always was.
-    #
-    # The mail ports are untouched and public -- postfix-mailcow and
-    # dovecot-mailcow are the internet-facing half of this host, together with
-    # nginx-http and nginx-https.
     nginx-mailcow:
         depends_on:
             tailscale:
                 condition: service_healthy
+
+    # Everything a mail *client* talks to is on the tailnet as well
+    # (SMTPS/SUBMISSION/IMAP(S)/POP(S)/SIEVE_PORT in .env), so these wait for
+    # the tailnet too. Only :25 stays public, because only :25 has to: it is
+    # where other mail servers deliver and what the MX record names.
+    #
+    # The extra config files are mounted from this repository rather than
+    # written into the submodule. mailcow gitignores both paths, so a copy
+    # placed there would be invisible to this repo and absent after a fresh
+    # install; master.cf, the other place a per-service certificate could go,
+    # is tracked by mailcow and would be overwritten by an update.
+    postfix-mailcow:
+        depends_on:
+            tailscale:
+                condition: service_healthy
+        volumes:
+            - ${CONTAINER_DIR}/mailcow-extra/postfix-extra.cf:/opt/postfix/conf/extra.cf:ro
+
+    dovecot-mailcow:
+        depends_on:
+            tailscale:
+                condition: service_healthy
+        volumes:
+            - ${CONTAINER_DIR}/mailcow-extra/dovecot-extra.conf:/etc/dovecot/extra.conf:ro

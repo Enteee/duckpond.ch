@@ -1,0 +1,22 @@
+# Mounted at /opt/postfix/conf/extra.cf, which main.cf picks up. As with
+# dovecot, mailcow gitignores this path, and master.cf -- the other place a
+# per-service certificate could go -- is tracked by the submodule and would be
+# overwritten by a mailcow update.
+#
+# Submission and smtps moved to the tailnet, where clients connect to the
+# MagicDNS name and the mail.duckpond.ch certificate does not apply. SNI picks
+# the right one per connection, so :25 keeps presenting the public certificate
+# to other mail servers, untouched.
+#
+# texthash: deliberately -- it is read at lookup time, so the map needs no
+# postmap run and the certificate can be replaced underneath postfix without
+# reloading it. The map is written by _env/tailscale/start.sh; an absent map is
+# simply an empty one.
+#
+# mailcow's own main.cf already sets this parameter, to a sni.map its postfix
+# entrypoint maintains for mail domains that carry their own certificate. That
+# map is empty while there is one domain, but it is not ours to drop -- hence
+# the list rather than a replacement. Postfix tries each map in turn.
+tls_server_sni_maps =
+    hash:/opt/postfix/conf/sni.map,
+    texthash:/etc/ssl/mail/tailnet-sni

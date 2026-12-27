@@ -22,6 +22,13 @@ services:
             - /dev/net/tun:/dev/net/tun
         volumes:
             - tailscale-state:/rw/tailscale:rw
+            # The mail certificate for this node's MagicDNS name. Submission,
+            # imap, pop3 and sieve serve the tailnet now, where
+            # mail.duckpond.ch's certificate does not apply -- and dehydrated
+            # cannot issue one that does, because http-01 needs a name the
+            # internet can reach and .ts.net never is. This is the directory
+            # mailcow already mounts into postfix and dovecot as /etc/ssl/mail.
+            - ${CONTAINER_DIR}/mailcow/data/assets/ssl:/rw/certs_mailcow:rw
         healthcheck:
             # Healthy once the node has an address, which is the thing the
             # other services' `ports:` need in order to bind at all.

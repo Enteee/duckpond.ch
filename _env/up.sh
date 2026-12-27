@@ -133,6 +133,40 @@ EOF
   done
 }
 
+# check_private_hostport NAME...: the same, for the settings that carry an
+# address *and* a port rather than an address alone.
+#
+# mailcow's mail ports are written IP:PORT ("100.64.0.1:993"), and a bare port
+# ("993") means every address. So the failure this catches is not a typo'd
+# address but a missing one -- a .env from before these services moved to the
+# tailnet, which would put imap, pop3, sieve and submission back on the
+# internet without changing anything visible.
+function check_private_hostport(){
+  local env_file="${DIR}/.env"
+  local name value host
+
+  if [ ! -f "${env_file}" ]; then
+    echo "No ${env_file}: decrypt it first (./up.sh --decrypt PASSWORD noop)" >&2
+    exit 1
+  fi
+
+  for name in "${@}"; do
+    value="$(sed -n -E "s/^${name}=\"?([^\"#[:space:]]*)\"?.*/\1/p" "${env_file}" | tail -1)"
+    host="${value%:*}"
+    if [ "${host}" = "${value}" ] || [ -z "${host}" ] ||
+      [ "${host}" = "0.0.0.0" ] || [ "${host}" = "*" ]; then
+      cat >&2 <<EOF
+${name} is "${value}" in ${env_file}, which publishes it on every address.
+
+It needs to be ADDRESS:PORT on this host's tailnet address, like
+"100.64.0.1:${value##*:}". Only SMTP_PORT belongs on the internet; see
+_env/README.md.
+EOF
+      exit 1
+    fi
+  done
+}
+
 env_noop(){
   :;
 }
@@ -154,6 +188,7 @@ env_blogproduction(){
 
 env_mailproduction(){
   check_private_bindings HTTPS_BIND
+  check_private_hostport SMTPS_PORT SUBMISSION_PORT IMAP_PORT IMAPS_PORT POP_PORT POPS_PORT SIEVE_PORT
   exec "${DOCKER_COMPOSE}" \
     -f mailcow/docker-compose.yml \
     "${@}"
@@ -161,6 +196,7 @@ env_mailproduction(){
 
 env_production(){
   check_private_bindings TAILSCALE_BIND HTTPS_BIND
+  check_private_hostport SMTPS_PORT SUBMISSION_PORT IMAP_PORT IMAPS_PORT POP_PORT POPS_PORT SIEVE_PORT
   exec "${DOCKER_COMPOSE}" \
     -f mailcow/docker-compose.yml \
     -f docker-compose.yml \

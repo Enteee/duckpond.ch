@@ -35,6 +35,39 @@ ln_key(){
       "${dir}/key.pem"
 }
 
+# The tailnet mail certificate is not dehydrated's: _env/tailscale/start.sh
+# writes it, because Let's Encrypt cannot validate a .ts.net name over http-01
+# and only Tailscale can issue for it. But reloading the containers that serve
+# a renewed certificate is this container's job already -- it is the one with
+# the docker socket -- so it watches that file too rather than handing the same
+# privilege to a second container.
+#
+# Only dovecot needs it. Postfix names the certificate through a texthash sni
+# map, which it consults per handshake and so picks up a replaced file by
+# itself.
+reload_tailnet_cert(){
+    local cert="${MAILCOW_CERTS_DIR}/tailnet-fullchain.pem"
+    local stamp="${MAILCOW_CERTS_DIR}/.tailnet-fullchain.sha256"
+    local now was
+
+    if [ ! -f "${cert}" ]; then
+      return 0
+    fi
+
+    now="$(sha256sum "${cert}" | cut -d' ' -f1)"
+    was="$(cat "${stamp}" 2>/dev/null || true)"
+
+    if [ "${now}" = "${was}" ]; then
+      return 0
+    fi
+
+    echo "tailnet mail certificate changed; reloading dovecot"
+    # Written before the restart, so a container that will not come back up
+    # does not turn into a restart on every pass through the loop.
+    echo "${now}" > "${stamp}"
+    docker restart "$(docker ps -qaf name=dovecot-mailcow)"
+}
+
 restart_containers(){
     local containers
     containers=()
@@ -289,6 +322,12 @@ exit_hook() {
   # Parameters:
   # - ERROR
   #   Contains error message if dehydrated exits with error
+
+  # Here rather than in deploy_cert/unchanged_cert because the tailnet
+  # certificate renews on Tailscale's schedule, not on this one: it has to be
+  # checked every time round the loop, whatever dehydrated itself decided to
+  # do about duckpond.ch.
+  reload_tailnet_cert
 }
 
 HANDLER="$1"; shift
