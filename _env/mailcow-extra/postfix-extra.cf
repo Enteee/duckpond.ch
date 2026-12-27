@@ -1,7 +1,12 @@
-# Mounted at /opt/postfix/conf/extra.cf, which main.cf picks up. As with
-# dovecot, mailcow gitignores this path, and master.cf -- the other place a
-# per-service certificate could go -- is tracked by the submodule and would be
-# overwritten by a mailcow update.
+# Copied to mailcow/data/conf/postfix/extra.cf, NOT mounted there -- postfix.sh
+# writes to that file to inject `myhostname = ${MAILCOW_HOSTNAME}` before
+# appending it to main.cf, so a read-only mount leaves postfix calling itself
+# by its container id. It keeps whatever else it finds in the file, so the
+# settings below survive. docker-compose-mailcow.yml has the long version.
+#
+# mailcow gitignores that path, and master.cf -- the other place a per-service
+# certificate could go -- is tracked by the submodule and would be overwritten
+# by a mailcow update, so this repository holds the copy of record.
 #
 # Submission and smtps moved to the tailnet, where clients connect to the
 # MagicDNS name and the mail.duckpond.ch certificate does not apply. SNI picks

@@ -23,12 +23,21 @@ services:
     # placed there would be invisible to this repo and absent after a fresh
     # install; master.cf, the other place a per-service certificate could go,
     # is tracked by mailcow and would be overwritten by an update.
+    # No extra.cf mount here, unlike dovecot: postfix.sh *writes* to that file.
+    # It deletes any myhostname line, prepends `myhostname = ${MAILCOW_HOSTNAME}`
+    # and only then appends the result to main.cf, so a read-only mount makes
+    # those two steps fail -- silently, since the script carries on -- and
+    # postfix falls back to the container id as its hostname. Outbound mail
+    # then HELOs as something like 0353509ef963.localdomain, which strict
+    # receivers reject and which fails the helo identity in spf.
+    #
+    # mailcow-extra/postfix-extra.cf is installed into
+    # mailcow/data/conf/postfix/extra.cf instead; postfix.sh keeps whatever it
+    # finds there. See _env/README.md.
     postfix-mailcow:
         depends_on:
             tailscale:
                 condition: service_healthy
-        volumes:
-            - ${CONTAINER_DIR}/mailcow-extra/postfix-extra.cf:/opt/postfix/conf/extra.cf:ro
 
     dovecot-mailcow:
         depends_on:
