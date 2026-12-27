@@ -33,4 +33,14 @@ COPY lib.sh .
 COPY backup.sh .
 COPY restore.sh .
 COPY start.sh .
+
+# Set here rather than inherited from the build context. start.sh runs
+# backup.sh by path and docker exec runs restore.sh the same way, so a lost
+# executable bit does not fail at build time -- it fails at 03:00 as
+# "permission denied", start.sh exits, and `restart: always` turns the backup
+# into a crash loop that looks like a running container. That has happened
+# twice: once from an editor, once from `git update-index --chmod=+x`, which
+# changes the index and not the file, so the next `git add` put it back.
+# lib.sh is sourced, so it stays non-executable.
+RUN chmod +x backup.sh restore.sh start.sh
 CMD ["./start.sh"]
