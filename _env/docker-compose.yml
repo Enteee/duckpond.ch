@@ -52,6 +52,13 @@ services:
         volumes:
             - ../:/srv/jekyll:ro
             - www:/srv/jekyll/_site:rw
+        # The site source is mounted by mounting the repository, which also
+        # hands this container _env/.env -- database passwords, the borg
+        # passphrase, api keys. An empty tmpfs over that path takes it away
+        # again. Jekyll never wanted it: _config.yml already excludes _env
+        # from the build.
+        tmpfs:
+            - /srv/jekyll/_env
 
     jekyll-dev:
         build:
@@ -64,6 +71,13 @@ services:
         volumes:
             - ../:/srv/jekyll:ro
             - www-dev:/srv/jekyll/_site:rw
+        # The site source is mounted by mounting the repository, which also
+        # hands this container _env/.env -- database passwords, the borg
+        # passphrase, api keys. An empty tmpfs over that path takes it away
+        # again. Jekyll never wanted it: _config.yml already excludes _env
+        # from the build.
+        tmpfs:
+            - /srv/jekyll/_env
 
     nginx-http:
         build:
@@ -212,6 +226,12 @@ services:
             - certs:${BORG_VOLUMES}/certs:${VOLUME_SYNC_MOUNT}
             - letsencrypt-accounts:${BORG_VOLUMES}/letsencrypt-accounts:${VOLUME_SYNC_MOUNT}
             - isso-db:${BORG_VOLUMES}/isso-db:${VOLUME_SYNC_MOUNT}
+            # Losing this means the node re-authenticates onto the tailnet with
+            # a new address, at which point every bind in .env names an address
+            # that no longer exists. It is a few kilobytes. Note it carries the
+            # node's private key into the backup, which already holds vmail and
+            # mysql, so the passphrase is already load-bearing.
+            - tailscale-state:${BORG_VOLUMES}/tailscale-state:${VOLUME_SYNC_MOUNT}
 
             # backup volumes according to:
             # https://github.com/mailcow/mailcow-dockerized/blob/master/helper-scripts/backup_and_restore.sh
@@ -238,9 +258,6 @@ volumes:
     acme-challenge:
     syncthing-config:
 
-    # Not backed up, but losing it means re-authenticating the node to the
-    # tailnet and getting a new address.
-    tailscale-state:
 
     #
     # Backup
@@ -249,6 +266,8 @@ volumes:
     letsencrypt-accounts:
 
     isso-db:
+
+    tailscale-state:
 
     # Mailcow
     vmail-vol-1:

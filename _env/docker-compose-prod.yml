@@ -28,6 +28,13 @@ services:
     isso:
         restart: always
 
+    # It had none until a reboot showed what that costs: it takes SIGTERM
+    # during its five-day sleep and stays down, which stops certificate
+    # renewal *and* reload_tailnet_cert, the hook that tells dovecot about a
+    # renewed tailnet certificate. Neither failure announces itself.
+    letsencrypt:
+        restart: always
+
     syncthing:
         restart: always
         depends_on:
